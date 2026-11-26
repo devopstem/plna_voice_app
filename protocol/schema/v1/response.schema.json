@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://daemon.local/protocol/v1/response.schema.json",
+  "title": "DaemonResponse",
+  "type": "object",
+  "required": ["v", "ok", "op"],
+  "properties": {
+    "v": { "type": "integer", "const": 1 },
+    "ok": { "type": "boolean" },
+    "op": { "type": "string" },
+    "skill": { "type": "string" },
+    "message": { "type": "string" },
+    "error": { "type": "string" },
+    "daemon_version": { "type": "string" },
+    "protocol_version": { "type": "integer" },
+    "skills": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false
+}

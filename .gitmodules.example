@@ -1,0 +1,13 @@
+# Когда protocol будет на GitHub как отдельный репо:
+#
+#   git submodule add -b main git@github.com:ТВОЙ_ЛОГИН/daemon-protocol.git protocol
+#   git submodule update --init --remote
+#
+# Тогда этот файл станет .gitmodules:
+#
+# [submodule "protocol"]
+#     path = protocol
+#     url = git@github.com:ТВОЙ_ЛОГИН/daemon-protocol.git
+#     branch = main
+#
+# До публикации используй: ./scripts/sync_protocol.sh

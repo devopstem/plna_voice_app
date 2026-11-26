@@ -1,0 +1,55 @@
+{
+  "protocol_version": 1,
+  "daemon_api_version": "0.1.2",
+  "locale": "ru",
+  "note": "Только русский. Каталог allowlist-skills: каждая запись = C++ skill. Не скачивается извне.",
+  "skills": [
+    {
+      "id": "os.open_browser",
+      "category": "os",
+      "risk": "low",
+      "phrases": [
+        "открой браузер",
+        "открыть браузер",
+        "запусти браузер",
+        "открой firefox",
+        "открой chrome",
+        "открой chromium"
+      ]
+    },
+    {
+      "id": "os.status_ram",
+      "category": "status",
+      "risk": "readonly",
+      "phrases": [
+        "сколько озу",
+        "сколько памяти",
+        "сколько свободной памяти",
+        "статус памяти",
+        "оперативная память"
+      ]
+    },
+    {
+      "id": "os.status_disk",
+      "category": "status",
+      "risk": "readonly",
+      "phrases": [
+        "сколько места",
+        "сколько места на диске",
+        "место на диске",
+        "статус диска"
+      ]
+    },
+    {
+      "id": "os.status_uptime",
+      "category": "status",
+      "risk": "readonly",
+      "phrases": [
+        "аптайм",
+        "время работы",
+        "как долго работает",
+        "сколько работает система"
+      ]
+    }
+  ]
+}
