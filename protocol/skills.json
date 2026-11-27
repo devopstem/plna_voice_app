@@ -2,7 +2,6 @@
   "protocol_version": 1,
   "daemon_api_version": "0.1.2",
   "locale": "ru",
-  "note": "Только русский. Каталог allowlist-skills: каждая запись = C++ skill. Не скачивается извне.",
   "skills": [
     {
       "id": "os.open_browser",

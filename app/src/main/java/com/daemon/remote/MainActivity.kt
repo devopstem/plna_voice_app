@@ -14,7 +14,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -59,7 +58,7 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { /* FGS notification optional on deny; service still runs */ }
+    ) { /* optional */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,39 +97,27 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            WakeEvents.status.collectLatest { s ->
-                ui = ui.copy(wakeStatus = s)
-            }
+            WakeEvents.status.collectLatest { s -> ui = ui.copy(wakeStatus = s) }
         }
         lifecycleScope.launch {
-            WakeEvents.running.collectLatest { on ->
-                ui = ui.copy(wakeEnabled = on)
-            }
+            WakeEvents.running.collectLatest { on -> ui = ui.copy(wakeEnabled = on) }
         }
         lifecycleScope.launch {
             WakeEvents.listening.collectLatest { listening ->
-                if (ui.wakeEnabled) {
-                    ui = ui.copy(listening = listening)
-                }
+                if (ui.wakeEnabled) ui = ui.copy(listening = listening)
             }
         }
 
-        if (ui.wakeEnabled) {
-            // restore after process death only if user left it on
-            ensureMicThenWake()
-        }
+        if (ui.wakeEnabled) ensureMicThenWake()
 
         setContent {
             DaemonTheme {
-                LaunchedEffect(Unit) {
-                    // sync running flag from service process state via prefs already loaded
-                }
                 DaemonScreen(
                     state = ui,
                     onHost = { ui = ui.copy(host = it) },
                     onPort = { ui = ui.copy(port = it) },
                     onToken = { ui = ui.copy(token = it) },
-                    onUserName = { ui = ui.copy(userName = it) },
+                    onConfirmPassword = { ui = ui.copy(confirmPassword = it) },
                     onToggleSettings = {
                         val opening = !ui.settingsOpen
                         ui = ui.copy(settingsOpen = opening)
@@ -144,6 +131,10 @@ class MainActivity : ComponentActivity() {
                     onOpenBatterySettings = { openBatterySettings() },
                     onMicClick = { toggleMic() },
                     onQuickSkill = { sendSkill(it, speak = ui.speakReplies) },
+                    onConfirmWithPassword = { password -> confirmDangerous(password) },
+                    onDismissConfirm = {
+                        ui = ui.copy(pendingConfirmPhrase = null, confirmError = null)
+                    },
                     onPing = { sendRaw(DaemonProtocol.pingRequest(ui.token), speak = false) },
                     onInfo = { sendRaw(DaemonProtocol.infoRequest(ui.token), speak = false) },
                 )
@@ -159,11 +150,6 @@ class MainActivity : ComponentActivity() {
     private fun toggleMic() {
         if (ui.listening && !ui.wakeEnabled) {
             voice?.stopListening()
-            return
-        }
-        if (ui.wakeEnabled) {
-            // ручной микрофон поверх wake: краткая команда
-            ensureMicAndListen()
             return
         }
         ensureMicAndListen()
@@ -184,9 +170,8 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            enableWakeInternal()
-        } else {
+        if (granted) enableWakeInternal()
+        else {
             pendingWake = true
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -204,9 +189,8 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            startVoice()
-        } else {
+        if (granted) startVoice()
+        else {
             pendingListen = true
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -217,21 +201,42 @@ class MainActivity : ComponentActivity() {
         voice?.startListening()
     }
 
-    private fun sendSkill(text: String, speak: Boolean) {
-        sendRaw(DaemonProtocol.skillRequest(ui.token, text), speak = speak)
+    private fun confirmDangerous(password: String) {
+        val phrase = ui.pendingConfirmPhrase ?: return
+        val expected = ui.confirmPassword
+        if (expected.isBlank()) {
+            ui = ui.copy(
+                confirmError = "Сначала задай пароль подтверждения в настройках",
+                settingsOpen = true,
+            )
+            return
+        }
+        if (password != expected) {
+            ui = ui.copy(confirmError = "Неверный пароль")
+            return
+        }
+        ui = ui.copy(pendingConfirmPhrase = null, confirmError = null)
+        sendSkill("подтверди $phrase", speak = ui.speakReplies)
     }
 
-    private fun sendRaw(payload: String, speak: Boolean) {
+    private fun sendSkill(text: String, speak: Boolean) {
+        sendRaw(DaemonProtocol.skillRequest(ui.token, text), speak = speak, originalPhrase = text)
+    }
+
+    private fun sendRaw(
+        payload: String,
+        speak: Boolean,
+        originalPhrase: String? = null,
+    ) {
         val host = DaemonClient.normalizeHost(ui.host)
         val port = ui.port.trim().replace(',', '.').toIntOrNull()
-        if (host.isEmpty() || port == null) {
-            Toast.makeText(this, "Проверь хост/порт в настройках", Toast.LENGTH_SHORT).show()
+        if (host.isEmpty() || port == null || ui.token.isBlank()) {
+            Toast.makeText(this, "Заполни хост / порт / токен в настройках", Toast.LENGTH_SHORT)
+                .show()
             ui = ui.copy(settingsOpen = true, host = host)
             return
         }
-        if (host != ui.host) {
-            ui = ui.copy(host = host)
-        }
+        if (host != ui.host) ui = ui.copy(host = host)
         savePrefs()
         ui = ui.copy(busy = true, status = "Связь…", log = "→ $host:$port")
 
@@ -241,8 +246,20 @@ class MainActivity : ComponentActivity() {
             }
             result.onSuccess { body ->
                 val message = extractMessage(body) ?: body
+                val pending = extractConfirmPhrase(message, originalPhrase)
+                if (pending != null) {
+                    ui = ui.copy(
+                        busy = false,
+                        status = "Нужно подтверждение",
+                        log = message,
+                        pendingConfirmPhrase = pending,
+                        confirmError = null,
+                    )
+                    if (speak) voice?.speak("Нужно подтверждение паролем")
+                    return@onSuccess
+                }
                 ui = ui.copy(busy = false, status = "Готов", log = message)
-                if (speak && !message.isNullOrBlank()) {
+                if (speak && message.isNotBlank()) {
                     voice?.speak(message)
                     ui = ui.copy(status = "Говорю ответ")
                 }
@@ -266,6 +283,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Daemon: «Это опасная команда. Скажи: подтверди …»
+     * → открываем UI с паролем вместо голоса.
+     */
+    private fun extractConfirmPhrase(message: String, original: String?): String? {
+        val marker = "подтверди "
+        val idx = message.indexOf(marker, ignoreCase = true)
+        if (message.contains("опасная команда", ignoreCase = true) && idx >= 0) {
+            return message.substring(idx + marker.length).trim().ifBlank { null }
+        }
+        if (idx >= 0 && message.contains("Скажи:", ignoreCase = true)) {
+            return message.substring(idx + marker.length).trim().ifBlank { null }
+        }
+        // fallback: исходная фраза без «подтверди»
+        if (message.contains("опасная команда", ignoreCase = true) && !original.isNullOrBlank()) {
+            return original.removePrefix("подтверди ").trim()
+        }
+        return null
+    }
+
     private fun extractMessage(json: String): String? = runCatching {
         JSONObject(json).optString("message").takeIf { it.isNotBlank() }
     }.getOrNull()
@@ -280,10 +317,10 @@ class MainActivity : ComponentActivity() {
     private fun loadPrefs() {
         val sp = prefs()
         ui = ui.copy(
-            host = sp.getString("host", "10.0.2.2") ?: "10.0.2.2",
+            host = sp.getString("host", "") ?: "",
             port = sp.getInt("port", DaemonProtocol.DEFAULT_PORT).toString(),
-            token = sp.getString("token", "devsecret") ?: "devsecret",
-            userName = sp.getString("user_name", "Temur") ?: "Temur",
+            token = sp.getString("token", "") ?: "",
+            confirmPassword = sp.getString("confirm_password", "") ?: "",
             speakReplies = sp.getBoolean("speak", true),
             wakeEnabled = sp.getBoolean("wake", false),
         )
@@ -298,7 +335,7 @@ class MainActivity : ComponentActivity() {
                     ?: DaemonProtocol.DEFAULT_PORT,
             )
             .putString("token", ui.token.trim())
-            .putString("user_name", ui.userName.trim().ifEmpty { "Temur" })
+            .putString("confirm_password", ui.confirmPassword)
             .putBoolean("speak", ui.speakReplies)
             .putBoolean("wake", ui.wakeEnabled)
             .apply()
@@ -331,12 +368,8 @@ class MainActivity : ComponentActivity() {
                 data = Uri.parse("package:$packageName")
             }
             runCatching { startActivity(intent) }.onFailure {
-                startActivity(
-                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                )
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
-        } else {
-            Toast.makeText(this, "Не требуется на этой версии Android", Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -8,11 +8,11 @@ package com.daemon.protocol
  *   git submodule update --remote
  * затем сравнить PROTOCOL_VERSION / DAEMON_API_VERSION с ответом op=info.
  *
- * API 0.2.0: JSON user-skills, Android wake-сервис, glass UI (см. CHANGELOG).
+ * API 0.2.1: power skills {arg}+confirm, Android confirm-password UI.
  */
 object DaemonProtocol {
     const val PROTOCOL_VERSION: Int = 1
-    const val DAEMON_API_VERSION: String = "0.2.0"
+    const val DAEMON_API_VERSION: String = "0.2.1"
     const val DEFAULT_PORT: Int = 9090
 
     object Op {

@@ -27,18 +27,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -47,7 +54,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +67,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +77,7 @@ import com.daemon.remote.ui.theme.BlobBlue
 import com.daemon.remote.ui.theme.BlobPink
 import com.daemon.remote.ui.theme.BlobViolet
 import com.daemon.remote.ui.theme.CanvasLilac
+import com.daemon.remote.ui.theme.Danger
 import com.daemon.remote.ui.theme.GlassSoft
 import com.daemon.remote.ui.theme.GlassWhite
 import com.daemon.remote.ui.theme.InkDeep
@@ -75,19 +87,23 @@ import com.daemon.remote.ui.theme.Mist
 import com.daemon.remote.ui.theme.Snow
 
 data class DaemonUiState(
-    val host: String = "10.0.2.2",
+    val host: String = "",
     val port: String = DaemonProtocol.DEFAULT_PORT.toString(),
-    val token: String = "devsecret",
-    val userName: String = "Temur",
+    val token: String = "",
+    /** Пароль подтверждения опасных команд на телефоне (не токен Daemon). */
+    val confirmPassword: String = "",
     val status: String = "Готов",
     val transcript: String = "",
-    val log: String = "Нажми на орб или скажи «Деймон».",
+    val log: String = "Орб = микрофон. Опасные команды — пароль в диалоге.",
     val listening: Boolean = false,
     val busy: Boolean = false,
     val settingsOpen: Boolean = false,
     val speakReplies: Boolean = true,
     val wakeEnabled: Boolean = false,
     val wakeStatus: String = "Выкл",
+    /** Фраза без «подтверди», ждущая пароль. */
+    val pendingConfirmPhrase: String? = null,
+    val confirmError: String? = null,
 )
 
 private data class Suggestion(
@@ -103,22 +119,28 @@ fun DaemonScreen(
     onHost: (String) -> Unit,
     onPort: (String) -> Unit,
     onToken: (String) -> Unit,
-    onUserName: (String) -> Unit,
+    onConfirmPassword: (String) -> Unit,
     onToggleSettings: () -> Unit,
     onToggleSpeak: () -> Unit,
     onToggleWake: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onMicClick: () -> Unit,
     onQuickSkill: (String) -> Unit,
+    onConfirmWithPassword: (password: String) -> Unit,
+    onDismissConfirm: () -> Unit,
     onPing: () -> Unit,
     onInfo: () -> Unit,
 ) {
     val suggestions = remember {
         listOf(
-            Suggestion("Открыть браузер", "открой браузер", Icons.Outlined.Image),
-            Suggestion("Сколько ОЗУ", "сколько озу", Icons.Filled.Lightbulb),
-            Suggestion("Место на диске", "сколько места на диске", Icons.AutoMirrored.Outlined.Assignment),
-            Suggestion("Аптайм ПК", "аптайм", Icons.Outlined.Translate),
+            Suggestion("ОЗУ", "сколько озу", Icons.Filled.Memory),
+            Suggestion("Диск", "сколько места на диске", Icons.Filled.Storage),
+            Suggestion("Аптайм", "аптайм", Icons.Filled.Timer),
+            Suggestion("IP", "мой ip", Icons.Outlined.Wifi),
+            Suggestion("Громкость 40%", "поставь громкость 40", Icons.Outlined.VolumeUp),
+            Suggestion("Блок экрана", "заблокируй экран", Icons.Filled.Lock),
+            Suggestion("Браузер", "открой браузер", Icons.AutoMirrored.Outlined.Assignment),
+            Suggestion("Swap", "сколько свапа", Icons.Filled.Memory),
         )
     }
 
@@ -142,31 +164,29 @@ fun DaemonScreen(
         ) {
             TopBar(onSettings = onToggleSettings)
 
-            Spacer(Modifier.height(8.dp))
             Text(
-                text = "Привет, ${state.userName}!\nЧем помочь сегодня?",
+                text = "plna voice",
                 style = MaterialTheme.typography.displayLarge.copy(
-                    fontSize = 26.sp,
-                    lineHeight = 32.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
                 ),
                 color = InkDeep,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
-
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = when {
-                    state.listening -> "Слушаю… нажми ещё раз, чтобы стоп"
-                    state.wakeEnabled -> "Wake: ${state.wakeStatus}"
+                    state.listening -> "Слушаю…"
+                    state.wakeEnabled -> "Wake · ${state.wakeStatus}"
                     else -> state.status
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = InkSoft,
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             Box(
                 modifier = Modifier
                     .scale(orbScale)
@@ -201,10 +221,17 @@ fun DaemonScreen(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Быстрые команды",
+                style = MaterialTheme.typography.labelLarge,
+                color = Mist,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
             SuggestionGrid(
                 items = suggestions,
-                enabled = !state.busy,
+                enabled = !state.busy && state.pendingConfirmPhrase == null,
                 onClick = onQuickSkill,
             )
 
@@ -235,7 +262,7 @@ fun DaemonScreen(
                 onHost = onHost,
                 onPort = onPort,
                 onToken = onToken,
-                onUserName = onUserName,
+                onConfirmPassword = onConfirmPassword,
                 onToggleSpeak = onToggleSpeak,
                 onToggleWake = onToggleWake,
                 onOpenBatterySettings = onOpenBatterySettings,
@@ -243,6 +270,15 @@ fun DaemonScreen(
                 onInfo = onInfo,
             )
         }
+    }
+
+    if (state.pendingConfirmPhrase != null) {
+        ConfirmPasswordSheet(
+            phrase = state.pendingConfirmPhrase,
+            error = state.confirmError,
+            onConfirm = onConfirmWithPassword,
+            onDismiss = onDismissConfirm,
+        )
     }
 }
 
@@ -253,39 +289,30 @@ private fun SoftBackdrop() {
         val h = size.height
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(BlobPink.copy(alpha = 0.55f), Color.Transparent),
-                center = Offset(w * 0.15f, h * 0.12f),
-                radius = w * 0.55f,
+                listOf(BlobBlue.copy(alpha = 0.55f), Color.Transparent),
+                center = Offset(w * 0.85f, h * 0.18f),
+                radius = w * 0.65f,
             ),
-            radius = w * 0.55f,
-            center = Offset(w * 0.15f, h * 0.12f),
+            radius = w * 0.65f,
+            center = Offset(w * 0.85f, h * 0.18f),
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(BlobBlue.copy(alpha = 0.5f), Color.Transparent),
-                center = Offset(w * 0.92f, h * 0.28f),
-                radius = w * 0.6f,
-            ),
-            radius = w * 0.6f,
-            center = Offset(w * 0.92f, h * 0.28f),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(BlobViolet.copy(alpha = 0.55f), Color.Transparent),
-                center = Offset(w * 0.55f, h * 0.78f),
+                listOf(BlobViolet.copy(alpha = 0.5f), Color.Transparent),
+                center = Offset(w * 0.2f, h * 0.75f),
                 radius = w * 0.7f,
             ),
             radius = w * 0.7f,
-            center = Offset(w * 0.55f, h * 0.78f),
+            center = Offset(w * 0.2f, h * 0.75f),
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(BlobPink.copy(alpha = 0.35f), Color.Transparent),
-                center = Offset(w * 0.05f, h * 0.9f),
+                listOf(BlobPink.copy(alpha = 0.28f), Color.Transparent),
+                center = Offset(w * 0.5f, h * 0.4f),
                 radius = w * 0.45f,
             ),
             radius = w * 0.45f,
-            center = Offset(w * 0.05f, h * 0.9f),
+            center = Offset(w * 0.5f, h * 0.4f),
         )
     }
 }
@@ -329,11 +356,11 @@ private fun SuggestionGrid(
     enabled: Boolean,
     onClick: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (row in items.chunked(2)) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 row.forEach { item ->
                     SuggestionChip(
@@ -360,15 +387,14 @@ private fun SuggestionChip(
 ) {
     Row(
         modifier = modifier
-            .shadow(10.dp, RoundedCornerShape(22.dp), clip = false)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(GlassWhite)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 16.dp),
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = InkSoft, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(10.dp))
+        Icon(icon, contentDescription = null, tint = InkSoft, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -383,12 +409,85 @@ private fun GlassCard(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .shadow(8.dp, RoundedCornerShape(20.dp), clip = false)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(GlassSoft)
             .padding(14.dp),
     ) { content() }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConfirmPasswordSheet(
+    phrase: String,
+    error: String?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = CanvasLilac,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Подтверждение",
+                style = MaterialTheme.typography.headlineMedium,
+                color = Danger,
+            )
+            Text(
+                "Опасная команда на ПК:\n«$phrase»\n\nВведи пароль подтверждения из настроек.",
+                color = InkSoft,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Пароль подтверждения") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+                colors = fieldColors(),
+            )
+            if (error != null) {
+                Text(error, color = Danger, fontSize = 13.sp)
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Отмена") }
+                Button(
+                    onClick = { onConfirm(password) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Danger),
+                ) { Text("Подтвердить", color = Snow) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MicFab,
+    unfocusedBorderColor = Mist.copy(alpha = 0.4f),
+    focusedLabelColor = MicFab,
+    unfocusedLabelColor = Mist,
+    cursorColor = MicFab,
+    focusedTextColor = Snow,
+    unfocusedTextColor = Snow,
+)
 
 @Composable
 private fun SettingsSheet(
@@ -396,22 +495,14 @@ private fun SettingsSheet(
     onHost: (String) -> Unit,
     onPort: (String) -> Unit,
     onToken: (String) -> Unit,
-    onUserName: (String) -> Unit,
+    onConfirmPassword: (String) -> Unit,
     onToggleSpeak: () -> Unit,
     onToggleWake: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onPing: () -> Unit,
     onInfo: () -> Unit,
 ) {
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = MicFab,
-        unfocusedBorderColor = Mist.copy(alpha = 0.4f),
-        focusedLabelColor = MicFab,
-        unfocusedLabelColor = Mist,
-        cursorColor = MicFab,
-        focusedTextColor = Snow,
-        unfocusedTextColor = Snow,
-    )
+    val colors = fieldColors()
     Column(
         Modifier
             .fillMaxWidth()
@@ -421,18 +512,9 @@ private fun SettingsSheet(
     ) {
         Text("Настройки", style = MaterialTheme.typography.headlineMedium, color = InkDeep)
         Text(
-            "ПК: ./build/plna_voice --daemon --token=devsecret --bind=0.0.0.0 --port=9090\n" +
-                "Телефон → IP ПК (hostname -I). Эмулятор → 10.0.2.2",
+            "Хост = IP ПК (hostname -I). Эмулятор: 10.0.2.2",
             style = MaterialTheme.typography.bodyMedium,
             color = Mist,
-        )
-        OutlinedTextField(
-            value = state.userName,
-            onValueChange = onUserName,
-            label = { Text("Имя") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = fieldColors,
         )
         OutlinedTextField(
             value = state.host,
@@ -440,7 +522,7 @@ private fun SettingsSheet(
             label = { Text("Хост ПК") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
-            colors = fieldColors,
+            colors = colors,
         )
         OutlinedTextField(
             value = state.port,
@@ -448,15 +530,31 @@ private fun SettingsSheet(
             label = { Text("Порт") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
-            colors = fieldColors,
+            colors = colors,
         )
         OutlinedTextField(
             value = state.token,
             onValueChange = onToken,
-            label = { Text("Токен") },
+            label = { Text("Токен Daemon") },
             singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
-            colors = fieldColors,
+            colors = colors,
+        )
+        OutlinedTextField(
+            value = state.confirmPassword,
+            onValueChange = onConfirmPassword,
+            label = { Text("Пароль подтверждения (опасные команды)") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+            colors = colors,
+        )
+        Text(
+            "Этот пароль только на телефоне. Для reboot/apt/kill введи его в диалоге.",
+            color = Mist,
+            fontSize = 12.sp,
         )
 
         SettingsToggle(
@@ -471,7 +569,7 @@ private fun SettingsSheet(
             onToggle = onToggleWake,
         )
         TextButton(onClick = onOpenBatterySettings) {
-            Text("Батарея без ограничений (нужно для сна)", color = MicFab)
+            Text("Батарея без ограничений", color = MicFab)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = false, onClick = onPing, label = { Text("Ping") })
